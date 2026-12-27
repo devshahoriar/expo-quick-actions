@@ -3,7 +3,6 @@ import { useQuickAction } from "expo-quick-actions/hooks";
 
 import React from "react";
 import { Platform, Text, View } from "react-native";
-import AppIconTest from "./AppIconTest";
 
 import * as AC from "@bacons/apple-colors";
 // import { RouterAction, useQuickActionRouting } from "expo-quick-actions/router";
@@ -57,7 +56,6 @@ export default function App() {
 
   return (
     <View style={{ flex: 1, backgroundColor: AC.systemBackground }}>
-      <AppIconTest />
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
         <Text style={{ color: AC.label }}>Quick Actions</Text>
         {action && (

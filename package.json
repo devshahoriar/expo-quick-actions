@@ -1,7 +1,7 @@
 {
   "name": "expo-quick-actions",
   "version": "6.1.0",
-  "description": "use native quick actions and custom app icons",
+  "description": "use native quick actions",
   "exports": {
     ".": {
       "types": "./build/index.d.ts",
@@ -16,12 +16,7 @@
       "types": "./build/router.d.ts",
       "default": "./build/router.js"
     },
-    "./icon": {
-      "types": "./build/icon.d.ts",
-      "default": "./build/icon.js"
-    },
     "./expo-module.config.json": "./expo-module.config.json",
-    "./icon/plugin": "./plugin/build/withAppIcon.js",
     "./app.plugin": "./app.plugin.js",
     "./app.plugin.js": "./app.plugin.js",
     "./package.json": "./package.json"
@@ -52,9 +47,7 @@
     "react-native",
     "expo",
     "expo-quick-actions",
-    "ExpoQuickActions",
-    "app-icon",
-    "dynamic-app-icon"
+    "ExpoQuickActions"
   ],
   "repository": {
     "type": "git",
