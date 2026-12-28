@@ -93,6 +93,7 @@ async function setIconAsync(projectRoot, { icon, backgroundColor, backgroundImag
         colorName: colorName,
         baselineSize,
     });
+    await addToKeepXmlAsync(projectRoot, `@mipmap/${name}`);
     return true;
 }
 /**
@@ -137,49 +138,52 @@ async function configureAdaptiveIconAsync(projectRoot, foregroundImage, backgrou
         imageCacheFolder: name + "-android-adaptive-foreground",
         backgroundImageFileName: `${name}_background.png`,
     });
-    // create ic_launcher.xml and ic_launcher_round.xml
-    const icLauncherXmlString = createAdaptiveIconXmlString(backgroundImage, monochromeImage, {
-        name,
-        colorName: colorName,
-    });
-    await createAdaptiveIconXmlFiles(projectRoot, icLauncherXmlString, name, 
-    // If the user only defined icon and not android.adaptiveIcon, then skip enabling the layering system
-    // this will scale the image down and present it uncropped.
-    isAdaptive);
+    // Remove any adaptive-icon XMLs so Android always uses the composited flat PNGs
+    // in mipmap-*/ (required for MIUI/HyperOS dynamic shortcut rendering).
+    await removeAdaptiveIconXmlFiles(projectRoot, name);
 }
-const createAdaptiveIconXmlString = (backgroundImage, monochromeImage, { name, colorName, }) => {
-    const background = backgroundImage
-        ? `@mipmap/${name}_background`
-        : `@color/${colorName}`;
-    const iconElements = [
-        `<background android:drawable="${background}"/>`,
-        `<foreground android:drawable="@mipmap/${name}_foreground"/>`,
-    ];
-    if (monochromeImage) {
-        iconElements.push(`<monochrome android:drawable="@mipmap/${name}_monochrome"/>`);
-    }
-    return `<?xml version="1.0" encoding="utf-8"?>
-  <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-      ${iconElements.join("\n    ")}
-  </adaptive-icon>`;
-};
-async function createAdaptiveIconXmlFiles(projectRoot, icLauncherXmlString, name, add) {
+async function removeAdaptiveIconXmlFiles(projectRoot, name) {
     const anyDpiV26Directory = path_1.default.resolve(projectRoot, ANDROID_RES_PATH, MIPMAP_ANYDPI_V26);
-    await fs_1.default.promises.mkdir(anyDpiV26Directory, { recursive: true });
     const launcherPath = path_1.default.resolve(anyDpiV26Directory, `${name}.xml`);
-    const launcherRoundPath = path_1.default.resolve(anyDpiV26Directory, `${name}_round.xml`
-    // IC_LAUNCHER_ROUND_XML
-    );
-    if (add) {
-        await Promise.all([
-            fs_1.default.promises.writeFile(launcherPath, icLauncherXmlString),
-            fs_1.default.promises.writeFile(launcherRoundPath, icLauncherXmlString),
-        ]);
+    const launcherRoundPath = path_1.default.resolve(anyDpiV26Directory, `${name}_round.xml`);
+    await Promise.all([remove(launcherPath), remove(launcherRoundPath)]);
+}
+async function addToKeepXmlAsync(projectRoot, resourceName) {
+    const rawDirectory = path_1.default.resolve(projectRoot, ANDROID_RES_PATH, "raw");
+    await fs_1.default.promises.mkdir(rawDirectory, { recursive: true });
+    const keepXmlPath = path_1.default.resolve(rawDirectory, "keep.xml");
+    const entries = new Set();
+    let existingContent = null;
+    if (fs_1.default.existsSync(keepXmlPath)) {
+        existingContent = await fs_1.default.promises.readFile(keepXmlPath, "utf8");
+        const keepAttrMatch = existingContent.match(/tools:keep\s*=\s*(?:"([^"]*)"|'([^']*)')/);
+        const rawList = keepAttrMatch?.[1] ?? keepAttrMatch?.[2] ?? "";
+        for (const entry of rawList.split(",")) {
+            const trimmed = entry.trim();
+            if (trimmed) {
+                entries.add(trimmed);
+            }
+        }
+    }
+    entries.add(resourceName);
+    const keepValue = Array.from(entries).join(",");
+    let nextContent;
+    if (existingContent && /<resources\b/.test(existingContent)) {
+        if (/tools:keep\s*=\s*(?:"[^"]*"|'[^']*')/.test(existingContent)) {
+            nextContent = existingContent.replace(/tools:keep\s*=\s*(?:"[^"]*"|'[^']*')/, `tools:keep="${keepValue}"`);
+        }
+        else {
+            const hasToolsNs = /xmlns:tools\s*=/.test(existingContent);
+            const inserted = hasToolsNs
+                ? `tools:keep="${keepValue}"`
+                : `xmlns:tools="http://schemas.android.com/tools"\n    tools:keep="${keepValue}"`;
+            nextContent = existingContent.replace(/<resources\b/, `<resources\n    ${inserted}`);
+        }
     }
     else {
-        // Remove the xml if the icon switches from adaptive to standard.
-        await Promise.all([launcherPath, launcherRoundPath].map((path) => remove(path)));
+        nextContent = `<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools"\n    tools:keep="${keepValue}" />\n`;
     }
+    await fs_1.default.promises.writeFile(keepXmlPath, nextContent, "utf8");
 }
 async function generateMultiLayerImageAsync(projectRoot, { icon, backgroundColor, backgroundImage, imageCacheFolder, backgroundImageCacheFolder, borderRadiusRatio, outputImageFileName, backgroundImageFileName, baselineSize, }) {
     await iterateDpiValues(projectRoot, async ({ dpiFolder, scale }) => {
