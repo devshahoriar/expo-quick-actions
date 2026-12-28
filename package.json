@@ -78,6 +78,12 @@
     "typescript": "~6.0.3"
   },
   "peerDependencies": {
-    "expo": "*"
+    "expo": "*",
+    "expo-router": "*"
+  },
+  "peerDependenciesMeta": {
+    "expo-router": {
+      "optional": true
+    }
   }
 }
