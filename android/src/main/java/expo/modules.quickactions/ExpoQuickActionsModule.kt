@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Resources
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -238,13 +239,24 @@ class ExpoQuickActionsModule : Module() {
 
             val iconRes = loadIconRes(it.icon)
             if (iconRes > 0) {
-                builder.setIcon(Icon.createWithResource(context, iconRes))
+                builder.setIcon(createShortcutIcon(iconRes))
             }
 
             builder.setIntent(intent)
                 .build()
         }
         shortcutManager.dynamicShortcuts = shortcuts
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N_MR1)
+    private fun createShortcutIcon(iconRes: Int): Icon {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val bitmap = BitmapFactory.decodeResource(context.resources, iconRes)
+            if (bitmap != null) {
+                return Icon.createWithAdaptiveBitmap(bitmap)
+            }
+        }
+        return Icon.createWithResource(context, iconRes)
     }
 
     private fun loadIconRes(icon: String?): Int {
