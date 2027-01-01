@@ -10,13 +10,27 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const { Colors } = config_plugins_1.AndroidConfig;
 const dpiValues = {
-    mdpi: { folderName: "mipmap-mdpi", scale: 1 },
-    hdpi: { folderName: "mipmap-hdpi", scale: 1.5 },
-    xhdpi: { folderName: "mipmap-xhdpi", scale: 2 },
-    xxhdpi: { folderName: "mipmap-xxhdpi", scale: 3 },
-    xxxhdpi: { folderName: "mipmap-xxxhdpi", scale: 4 },
+    mdpi: { folderName: "drawable-mdpi", scale: 1 },
+    hdpi: { folderName: "drawable-hdpi", scale: 1.5 },
+    xhdpi: { folderName: "drawable-xhdpi", scale: 2 },
+    xxhdpi: { folderName: "drawable-xxhdpi", scale: 3 },
+    xxxhdpi: { folderName: "drawable-xxxhdpi", scale: 4 },
 };
-const BASELINE_PIXEL_SIZE = 108;
+const LEGACY_MIPMAP_FOLDERS = [
+    "mipmap-mdpi",
+    "mipmap-hdpi",
+    "mipmap-xhdpi",
+    "mipmap-xxhdpi",
+    "mipmap-xxxhdpi",
+];
+const STALE_MIPMAP_SUFFIXES = [
+    "",
+    "_round",
+    "_foreground",
+    "_background",
+    "_monochrome",
+];
+const BASELINE_PIXEL_SIZE = 48;
 const ANDROID_RES_PATH = "android/app/src/main/res/";
 const MIPMAP_ANYDPI_V26 = "mipmap-anydpi-v26";
 const withAndroidAppIcon = (config, props) => {
@@ -29,7 +43,6 @@ const withAndroidAppIcon = (config, props) => {
     const backgroundColorName = `${name}_background_color`;
     const backgroundColor = typeof props.src === "string" ? null : props.src.backgroundColor ?? null;
     const backgroundImage = typeof props.src === "string" ? null : props.src.backgroundImage ?? null;
-    const monochromeImage = typeof props.src === "string" ? null : props.src.monochromeImage ?? null;
     const isAdaptive = typeof props.src !== "string";
     // Apply colors.xml changes
     (0, config_plugins_1.withAndroidColors)(config, (config) => {
@@ -51,10 +64,7 @@ const withAndroidAppIcon = (config, props) => {
                 icon,
                 backgroundColor,
                 backgroundImage,
-                monochromeImage,
-                isAdaptive,
                 name,
-                colorName: backgroundColorName,
                 baselineSize: BASELINE_PIXEL_SIZE,
             });
             return config;
@@ -63,44 +73,24 @@ const withAndroidAppIcon = (config, props) => {
 };
 exports.withAndroidAppIcon = withAndroidAppIcon;
 /**
- * Resizes the user-provided icon to create a set of legacy icon files in
- * their respective "mipmap" directories for <= Android 7, and creates a set of adaptive
- * icon files for > Android 7 from the adaptive icon files (if provided).
+ * Resizes the user-provided icon to create a single flat composited PNG in each
+ * `drawable-*` density folder at a 48dp baseline (48, 72, 96, 144, 192 px),
+ * removes stale `mipmap-*` shortcut assets from previous prebuilds, and keeps
+ * `@drawable/<name>` protected from R8 resource shrinking.
  */
-async function setIconAsync(projectRoot, { icon, backgroundColor, backgroundImage, monochromeImage, isAdaptive, name, colorName, baselineSize, }) {
+async function setIconAsync(projectRoot, { icon, backgroundColor, backgroundImage, name, baselineSize, }) {
     if (!icon) {
         return null;
     }
     await configureLegacyIconAsync(projectRoot, icon, backgroundImage, backgroundColor, name, baselineSize);
-    const roundName = `${name}_round.png`;
-    if (isAdaptive) {
-        await generateMultiLayerImageAsync(projectRoot, {
-            icon,
-            baselineSize,
-            borderRadiusRatio: 0.5,
-            outputImageFileName: roundName,
-            backgroundImage,
-            backgroundColor,
-            imageCacheFolder: name + "-android-standard-circle",
-            backgroundImageCacheFolder: name + "-android-standard-round-background",
-        });
-    }
-    else {
-        await deleteIconNamedAsync(projectRoot, roundName);
-    }
-    await configureAdaptiveIconAsync(projectRoot, icon, backgroundImage, monochromeImage, isAdaptive, {
-        name,
-        colorName: colorName,
-        baselineSize,
-    });
-    await addToKeepXmlAsync(projectRoot, `@mipmap/${name}`);
+    await removeStaleIconFiles(projectRoot, name);
+    await addToKeepXmlAsync(projectRoot, `@drawable/${name}`, `@mipmap/${name}`);
     return true;
 }
 /**
- * Configures legacy icon files to be used on Android 7 and earlier. If adaptive icon configuration
- * was provided, we create a pseudo-adaptive icon by layering the provided files (or background
- * color if no backgroundImage is provided. If no backgroundImage and no backgroundColor are provided,
- * the background is set to transparent.)
+ * Generates flat composited shortcut icon PNGs (`drawable-<dpi>/<name>.png`).
+ * If an adaptive icon configuration was provided, composites the foreground
+ * over `backgroundImage` or `backgroundColor`; otherwise preserves transparency.
  */
 async function configureLegacyIconAsync(projectRoot, icon, backgroundImage, backgroundColor, name, baselineSize) {
     return generateMultiLayerImageAsync(projectRoot, {
@@ -113,42 +103,21 @@ async function configureLegacyIconAsync(projectRoot, icon, backgroundImage, back
         baselineSize,
     });
 }
-/**
- * Configures adaptive icon files to be used on Android 8 and up. A foreground image must be provided,
- * and will have a transparent background unless:
- * - A backgroundImage is provided, or
- * - A backgroundColor was specified
- */
-async function configureAdaptiveIconAsync(projectRoot, foregroundImage, backgroundImage, monochromeImage, isAdaptive, { name, colorName, baselineSize, }) {
-    if (monochromeImage) {
-        await generateMonochromeImageAsync(projectRoot, {
-            icon: monochromeImage,
-            imageCacheFolder: name + "-android-adaptive-monochrome",
-            outputImageFileName: `${name}_monochrome.png`,
-            baselineSize,
-        });
-    }
-    await generateMultiLayerImageAsync(projectRoot, {
-        baselineSize,
-        backgroundColor: "transparent",
-        backgroundImage,
-        backgroundImageCacheFolder: name + "-android-adaptive-background",
-        outputImageFileName: `${name}_foreground.png`,
-        icon: foregroundImage,
-        imageCacheFolder: name + "-android-adaptive-foreground",
-        backgroundImageFileName: `${name}_background.png`,
-    });
-    // Remove any adaptive-icon XMLs so Android always uses the composited flat PNGs
-    // in mipmap-*/ (required for MIUI/HyperOS dynamic shortcut rendering).
-    await removeAdaptiveIconXmlFiles(projectRoot, name);
-}
-async function removeAdaptiveIconXmlFiles(projectRoot, name) {
+async function removeStaleIconFiles(projectRoot, name) {
     const anyDpiV26Directory = path_1.default.resolve(projectRoot, ANDROID_RES_PATH, MIPMAP_ANYDPI_V26);
-    const launcherPath = path_1.default.resolve(anyDpiV26Directory, `${name}.xml`);
-    const launcherRoundPath = path_1.default.resolve(anyDpiV26Directory, `${name}_round.xml`);
-    await Promise.all([remove(launcherPath), remove(launcherRoundPath)]);
+    const removals = [
+        remove(path_1.default.resolve(anyDpiV26Directory, `${name}.xml`)),
+        remove(path_1.default.resolve(anyDpiV26Directory, `${name}_round.xml`)),
+    ];
+    for (const folder of LEGACY_MIPMAP_FOLDERS) {
+        const mipmapDir = path_1.default.resolve(projectRoot, ANDROID_RES_PATH, folder);
+        for (const suffix of STALE_MIPMAP_SUFFIXES) {
+            removals.push(remove(path_1.default.resolve(mipmapDir, `${name}${suffix}.png`)));
+        }
+    }
+    await Promise.all(removals);
 }
-async function addToKeepXmlAsync(projectRoot, resourceName) {
+async function addToKeepXmlAsync(projectRoot, resourceName, staleResourceName) {
     const rawDirectory = path_1.default.resolve(projectRoot, ANDROID_RES_PATH, "raw");
     await fs_1.default.promises.mkdir(rawDirectory, { recursive: true });
     const keepXmlPath = path_1.default.resolve(rawDirectory, "keep.xml");
@@ -164,6 +133,9 @@ async function addToKeepXmlAsync(projectRoot, resourceName) {
                 entries.add(trimmed);
             }
         }
+    }
+    if (staleResourceName) {
+        entries.delete(staleResourceName);
     }
     entries.add(resourceName);
     const keepValue = Array.from(entries).join(",");
@@ -223,19 +195,6 @@ async function generateMultiLayerImageAsync(projectRoot, { icon, backgroundColor
         }
         await fs_1.default.promises.mkdir(dpiFolder, { recursive: true });
         await fs_1.default.promises.writeFile(path_1.default.resolve(dpiFolder, outputImageFileName), iconLayer);
-    });
-}
-async function generateMonochromeImageAsync(projectRoot, { icon, imageCacheFolder, outputImageFileName, baselineSize, }) {
-    await iterateDpiValues(projectRoot, async ({ dpiFolder, scale }) => {
-        const monochromeIcon = await generateIconAsync(projectRoot, {
-            baseSize: baselineSize,
-            cacheType: imageCacheFolder,
-            src: icon,
-            scale,
-            backgroundColor: "transparent",
-        });
-        await fs_1.default.promises.mkdir(dpiFolder, { recursive: true });
-        await fs_1.default.promises.writeFile(path_1.default.resolve(dpiFolder, outputImageFileName), monochromeIcon);
     });
 }
 function iterateDpiValues(projectRoot, callback) {

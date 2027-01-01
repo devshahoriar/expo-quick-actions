@@ -1,11 +1,13 @@
 package expo.modules.quickactions
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -128,6 +130,7 @@ class ExpoQuickActionsModule : Module() {
     get() = appContext.currentActivity
 
     companion object {
+        private const val MAX_SHORTCUT_ICON_SIZE_PX = 192
         private var instance: ExpoQuickActionsModule? = null
 
         private fun notifyShortcutAction(action: ActionObject) {
@@ -228,14 +231,34 @@ class ExpoQuickActionsModule : Module() {
     @RequiresApi(Build.VERSION_CODES.N_MR1)
     private fun setShortcuts(items: List<ActionObject>) {
         val shortcutManager = context.getSystemService(Context.SHORTCUT_SERVICE) as ShortcutManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(context.packageName)
+        val launcherActivityInfo = context.packageManager
+            .queryIntentActivities(launcherIntent, 0)
+            .firstOrNull()
+            ?.activityInfo
+        val launcherComponent = launcherActivityInfo?.let {
+            ComponentName(it.packageName, it.name)
+        }
+        val activeActivityClass = currentActivity?.javaClass
 
         val shortcuts = items.mapNotNull {
-            val intent = Intent(context, currentActivity!!::class.java)
+            val intent = when {
+                activeActivityClass != null -> Intent(context, activeActivityClass)
+                launcherComponent != null -> Intent().setComponent(launcherComponent)
+                else -> return@mapNotNull null
+            }
             intent.action = UNIQ_ACTION_ID
-            intent.putExtra("shortcut_data", it.toBundle());
+            intent.putExtra("shortcut_data", it.toBundle())
+
             val builder = ShortcutInfo.Builder(context, it.id)
-                    .setShortLabel(it.title)
-                    .setLongLabel(it.title)
+                .setShortLabel(it.title)
+                .setLongLabel(it.title)
+
+            if (launcherComponent != null) {
+                builder.setActivity(launcherComponent)
+            }
 
             val iconRes = loadIconRes(it.icon)
             if (iconRes > 0) {
@@ -250,13 +273,38 @@ class ExpoQuickActionsModule : Module() {
 
     @RequiresApi(Build.VERSION_CODES.N_MR1)
     private fun createShortcutIcon(iconRes: Int): Icon {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val bitmap = BitmapFactory.decodeResource(context.resources, iconRes)
-            if (bitmap != null) {
-                return Icon.createWithAdaptiveBitmap(bitmap)
+        val decoded = BitmapFactory.decodeResource(context.resources, iconRes)
+            ?: return Icon.createWithResource(context, iconRes)
+
+        val maxDimension = maxOf(decoded.width, decoded.height)
+        val safeBitmap = if (maxDimension > MAX_SHORTCUT_ICON_SIZE_PX) {
+            val scale = MAX_SHORTCUT_ICON_SIZE_PX.toFloat() / maxDimension.toFloat()
+            val targetWidth = Math.round(decoded.width * scale).coerceAtLeast(1)
+            val targetHeight = Math.round(decoded.height * scale).coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(decoded, targetWidth, targetHeight, true)
+            if (scaled !== decoded) {
+                decoded.recycle()
             }
+            scaled
+        } else {
+            decoded
         }
-        return Icon.createWithResource(context, iconRes)
+
+        val finalBitmap = if (safeBitmap.config != Bitmap.Config.ARGB_8888) {
+            val copied = safeBitmap.copy(Bitmap.Config.ARGB_8888, false)
+            if (copied != null) {
+                if (copied !== safeBitmap) {
+                    safeBitmap.recycle()
+                }
+                copied
+            } else {
+                safeBitmap
+            }
+        } else {
+            safeBitmap
+        }
+
+        return Icon.createWithBitmap(finalBitmap)
     }
 
     private fun loadIconRes(icon: String?): Int {
